@@ -1,0 +1,285 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#ffffff" />
+  <title>Orario di Uscita (+7h42m)</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    button { touch-action: manipulation; }
+    .safe-bottom { padding-bottom: env(safe-area-inset-bottom); }
+    .rotate-180 { transform: rotate(180deg); }
+    .transition-transform { transition: transform 0.2s ease; }
+  </style>
+</head>
+<body class="bg-gray-100 min-h-screen flex flex-col items-center p-3 sm:p-4">
+
+  <div class="bg-white shadow-md rounded-2xl p-4 sm:p-6 w-full max-w-md mt-2 sm:mt-6">
+    <h1 class="text-xl sm:text-2xl font-semibold mb-1 text-center">Orario di Uscita</h1>
+    <p class="text-center text-xs sm:text-sm text-gray-600 mb-4">
+      Giornata: <span id="oggiLabel"></span>
+    </p>
+
+    <!-- Ingresso -->
+    <div class="mb-4">
+      <label for="ingresso" class="block mb-2 font-medium">Orario di ingresso</label>
+      <input type="time" id="ingresso" class="border rounded-xl w-full px-3 py-3 text-base" />
+    </div>
+
+	<!-- Calcolo -->
+    <div class="sticky bottom-0 safe-bottom bg-white pt-2 pb-3 -mx-4 px-4 sm:static sm:mx-0 sm:px-0">
+      <button id="calcola"
+              class="w-full bg-green-600 active:bg-green-700 text-white px-4 py-4 rounded-2xl text-base font-semibold shadow">
+        Calcola orario di uscita
+      </button>
+      <p id="risultato" class="text-center text-lg font-semibold mt-3"></p>
+    </div>
+
+    <hr class="my-5" />
+
+    <!-- Uscite -->
+    <div class="mb-2 flex items-center justify-between">
+      <button id="toggleUscite"
+              class="flex items-center gap-2 text-lg font-medium text-gray-800">
+        <span>Uscite (oggi)</span>
+        <svg id="arrowIcon" xmlns="http://www.w3.org/2000/svg" class="w-4 h-4 transition-transform"
+             fill="none" viewBox="0 0 24 24" stroke="currentColor">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                d="M19 9l-7 7-7-7" />
+        </svg>
+      </button>
+      <button id="addUscita"
+              class="bg-blue-600 active:bg-blue-700 text-white px-4 py-3 rounded-xl text-sm font-medium">
+        + Aggiungi uscita
+      </button>
+    </div>
+
+    <div id="usciteSection" class="space-y-4 mb-4 transition-all duration-300">
+      <div id="usciteContainer" class="space-y-4"></div>
+    </div>
+
+    <!-- Storico -->
+    <div class="flex items-center justify-between mb-2">
+      <h2 class="text-lg font-semibold">Storico giornate</h2>
+      <button id="clearAll"
+              class="bg-red-500 active:bg-red-600 text-white px-4 py-3 rounded-xl text-sm font-medium">
+        🗑️ Cancella tutto
+      </button>
+    </div>
+    <ul id="storico" class="space-y-2"></ul>
+  </div>
+
+  <script>
+    const ORE_LAVORO = 7;
+    const MINUTI_LAVORO = 42;
+
+    const pad2 = n => String(n).padStart(2, "0");
+    const todayKey = () => {
+      const d = new Date();
+      return `${d.getFullYear()}-${pad2(d.getMonth()+1)}-${pad2(d.getDate())}`;
+    };
+    const itDateLabel = key => {
+      const [y,m,da] = key.split("-").map(Number);
+      const d = new Date(y, m-1, da);
+      return d.toLocaleDateString('it-IT', {
+        weekday: 'long', day: '2-digit', month: '2-digit', year: 'numeric'
+      });
+    };
+    const toMinutes = hhmm => { const [h,m]=hhmm.split(":").map(Number); return h*60+m; };
+    const fromMinutes = total => {
+      total = ((total % (24*60)) + (24*60)) % (24*60);
+      const h=Math.floor(total/60), m=total%60;
+      return `${pad2(h)}:${pad2(m)}`;
+    };
+
+    const STORAGE_KEY="orariByDate";
+    const loadAll=()=>JSON.parse(localStorage.getItem(STORAGE_KEY)||"{}");
+    const saveAll=data=>localStorage.setItem(STORAGE_KEY,JSON.stringify(data));
+
+    let db=loadAll();
+    const oggi=todayKey();
+    if(!db[oggi]) db[oggi]={ingresso:"", uscite:[], uscitaFinale:""};
+    saveAll(db);
+
+    const oggiLabel=document.getElementById("oggiLabel");
+    const ingressoInput=document.getElementById("ingresso");
+    const usciteContainer=document.getElementById("usciteContainer");
+    const risultato=document.getElementById("risultato");
+    const addUscitaBtn=document.getElementById("addUscita");
+    const calcolaBtn=document.getElementById("calcola");
+    const storicoList=document.getElementById("storico");
+    const clearAllBtn=document.getElementById("clearAll");
+    const toggleUsciteBtn=document.getElementById("toggleUscite");
+    const usciteSection=document.getElementById("usciteSection");
+    const arrowIcon=document.getElementById("arrowIcon");
+
+    oggiLabel.textContent=`${itDateLabel(oggi)} (${oggi})`;
+
+    function renderOggi(){
+      const rec=db[oggi];
+      ingressoInput.value=rec.ingresso||"";
+      usciteContainer.innerHTML="";
+      rec.uscite.forEach((u,idx)=>
+        usciteContainer.appendChild(makeUscitaBlock(u.out,u.in,idx))
+      );
+      risultato.textContent=rec.uscitaFinale?`Orario di uscita: ${rec.uscitaFinale}`:"";
+    }
+
+    function makeUscitaBlock(valOut="",valIn="",index){
+      const block=document.createElement("div");
+      block.className="bg-gray-50 rounded-xl p-3 flex flex-col gap-2";
+
+      const uscitaRow=document.createElement("div");
+      uscitaRow.innerHTML=`
+        <label class="text-sm text-gray-600 mb-1 block">Uscita</label>
+        <input type="time" class="uscita-out border rounded-xl px-3 py-3 text-base w-full" value="${valOut}">
+      `;
+
+      const rientroRow=document.createElement("div");
+      rientroRow.innerHTML=`
+        <label class="text-sm text-gray-600 mb-1 block">Rientro</label>
+        <input type="time" class="uscita-in border rounded-xl px-3 py-3 text-base w-full" value="${valIn}">
+      `;
+
+      const removeBtn=document.createElement("button");
+      removeBtn.textContent="Rimuovi uscita";
+      removeBtn.className="mt-2 bg-red-500 active:bg-red-600 text-white px-4 py-3 rounded-xl text-sm font-medium self-end";
+
+      const outInput=uscitaRow.querySelector("input");
+      const inInput=rientroRow.querySelector("input");
+
+      const applyMinOnIn=()=>{
+        if(outInput.value){
+          inInput.min=outInput.value;
+          if(!inInput.value||inInput.value<outInput.value)
+            inInput.value=outInput.value;
+        }else inInput.removeAttribute("min");
+      };
+
+      if(valOut){
+        inInput.min=valOut;
+        if(!valIn||valIn<valOut) inInput.value=valOut;
+      }
+
+      outInput.onchange=()=>{
+        applyMinOnIn();
+        db[oggi].uscite[index]={out:outInput.value||"", in:inInput.value||""};
+        saveAll(db);
+      };
+
+      inInput.onchange=()=>{
+        if(outInput.value&&inInput.value<outInput.value)
+          inInput.value=outInput.value;
+        db[oggi].uscite[index]={out:outInput.value||"", in:inInput.value||""};
+        saveAll(db);
+      };
+
+      removeBtn.onclick=()=>{
+        db[oggi].uscite.splice(index,1);
+        saveAll(db);
+        renderOggi();
+        renderStorico();
+      };
+
+      block.append(uscitaRow,rientroRow,removeBtn);
+      return block;
+    }
+
+    function renderStorico(){
+      const keys=Object.keys(db).sort((a,b)=>b.localeCompare(a));
+      storicoList.innerHTML="";
+      keys.forEach(k=>{
+        const item=db[k];
+        const li=document.createElement("li");
+        li.className="flex flex-col sm:flex-row sm:items-center justify-between bg-gray-50 p-3 rounded-xl";
+        const label=itDateLabel(k);
+        const ingresso=item.ingresso||"—";
+        const uscitaFin=item.uscitaFinale||"—";
+        const usciteStr=item.uscite&&item.uscite.length
+          ? item.uscite.filter(u=>u.out||u.in).map(u=>`${u.out||"—"}→${u.in||"—"}`).join(", ")
+          : "—";
+
+        li.innerHTML=`
+          <div class="mb-2 sm:mb-0 leading-snug">
+            <strong class="text-sm sm:text-base">${label}</strong>
+            <span class="text-gray-500 text-xs sm:text-sm"> (${k})</span><br>
+            <span class="text-xs sm:text-sm block">Ingresso: <strong>${ingresso}</strong> • Uscita: <strong>${uscitaFin}</strong></span>
+            <span class="text-xs sm:text-sm text-gray-600">Uscite: ${usciteStr}</span>
+          </div>
+          <div class="flex gap-2">
+            <button class="btn-delete bg-red-500 active:bg-red-600 text-white px-4 py-3 rounded-xl text-sm font-medium">Elimina</button>
+          </div>
+        `;
+
+        li.querySelector(".btn-delete").onclick=()=>{
+          if(confirm(`Eliminare completamente la giornata del ${label}?`)){
+            delete db[k];
+            saveAll(db);
+            renderOggi();
+            renderStorico();
+          }
+        };
+        storicoList.appendChild(li);
+      });
+    }
+
+    ingressoInput.onchange=()=>{
+      db[oggi].ingresso=ingressoInput.value||"";
+      saveAll(db);
+    };
+
+    // 👉 aggiunge in testa
+    addUscitaBtn.onclick=()=>{
+      if(!db[oggi]) db[oggi]={ingresso:"", uscite:[], uscitaFinale:""};
+      db[oggi].uscite.unshift({out:"",in:""});
+      saveAll(db);
+      renderOggi();
+    };
+
+    calcolaBtn.onclick=()=>{
+      const rec=db[oggi];
+      if(!rec.ingresso) return alert("Inserisci l'orario di ingresso.");
+      let minutiTot=toMinutes(rec.ingresso)+ORE_LAVORO*60+MINUTI_LAVORO;
+      rec.uscite.forEach(u=>{
+        if(u.out&&u.in) minutiTot+=toMinutes(u.in)-toMinutes(u.out);
+      });
+      const finale=fromMinutes(minutiTot);
+      rec.uscitaFinale=finale;
+      saveAll(db);
+      renderOggi();
+      renderStorico();
+    };
+
+    clearAllBtn.onclick = () => {
+	  if (confirm("Cancellare tutto lo storico?")) {
+		db = {}; // elimina davvero tutto
+		saveAll(db);
+		// resetta la vista locale senza creare nuova giornata
+		ingressoInput.value = "";
+		usciteContainer.innerHTML = "";
+		risultato.textContent = "";
+		storicoList.innerHTML = "";
+	  }
+	};
+
+    // 👉 Toggle visibilità sezione uscite
+    let usciteVisible=true;
+    toggleUsciteBtn.onclick=()=>{
+      usciteVisible=!usciteVisible;
+      if(usciteVisible){
+        usciteSection.classList.remove("hidden");
+        arrowIcon.classList.remove("rotate-180");
+      }else{
+        usciteSection.classList.add("hidden");
+        arrowIcon.classList.add("rotate-180");
+      }
+    };
+
+    document.addEventListener("DOMContentLoaded",()=>{
+      renderOggi();
+      renderStorico();
+    });
+  </script>
+</body>
+</html>
