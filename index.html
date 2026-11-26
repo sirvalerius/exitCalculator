@@ -21,6 +21,24 @@
       Giornata: <span id="oggiLabel"></span>
     </p>
 
+    <!-- Sede -->
+    <div class="mb-4 grid grid-cols-2 gap-3">
+      <div>
+        <label for="sede" class="block mb-2 font-medium">Sede</label>
+        <select id="sede" class="border rounded-xl w-full px-3 py-3 text-base bg-white">
+          <option value="carucci">Via Carucci</option>
+          <option value="mastai">Piazza Mastai</option>
+        </select>
+      </div>
+      <div>
+        <label for="inizioServizio" class="block mb-2 font-medium">Inizio servizio</label>
+        <input type="time" id="inizioServizio" class="border rounded-xl w-full px-3 py-3 text-base" />
+      </div>
+      <p class="col-span-2 text-xs text-gray-500 -mt-1">
+        Se entri prima dell'inizio del servizio, il conteggio parte da lì. Lascia vuoto per contare dall'ingresso.
+      </p>
+    </div>
+
     <!-- Ingresso -->
     <div class="mb-4">
       <label for="ingresso" class="block mb-2 font-medium">Orario di ingresso</label>
@@ -34,6 +52,7 @@
         Calcola orario di uscita
       </button>
       <p id="risultato" class="text-center text-lg font-semibold mt-3"></p>
+      <p id="buonoPasto" class="text-center text-base text-gray-700 mt-1"></p>
     </div>
 
     <hr class="my-5" />
@@ -73,6 +92,10 @@
   <script>
     const ORE_LAVORO = 7;
     const MINUTI_LAVORO = 42;
+    // Buono pasto (CCNL Funzioni Centrali: art. 86 CCNL 2018 e art. 19 CCNL 2025-2027):
+    // serve una prestazione giornaliera superiore a 6 ore, con pausa di almeno 30 minuti.
+    // Come per le 7h42m (7h12m + 30m), la pausa di 30 minuti è conteggiata d'ufficio.
+    const MINUTI_BUONO = 6*60 + 1 + 30;
 
     const pad2 = n => String(n).padStart(2, "0");
     const todayKey = () => {
@@ -92,6 +115,14 @@
       const h=Math.floor(total/60), m=total%60;
       return `${pad2(h)}:${pad2(m)}`;
     };
+
+    const SEDI_KEY="impostazioniSede";
+    const loadSedi=()=>{
+      try{ return JSON.parse(localStorage.getItem(SEDI_KEY)||"null")||{}; }catch(e){ return {}; }
+    };
+    const saveSedi=v=>{ try{ localStorage.setItem(SEDI_KEY,JSON.stringify(v)); }catch(e){} };
+    let sedi=Object.assign({sede:"carucci", inizio:{carucci:"", mastai:""}}, loadSedi());
+    sedi.inizio=Object.assign({carucci:"", mastai:""}, sedi.inizio);
 
     const STORAGE_KEY="orariByDate";
     const loadAll=()=>JSON.parse(localStorage.getItem(STORAGE_KEY)||"{}");
@@ -113,6 +144,16 @@
     const toggleUsciteBtn=document.getElementById("toggleUscite");
     const usciteSection=document.getElementById("usciteSection");
     const arrowIcon=document.getElementById("arrowIcon");
+    const sedeSelect=document.getElementById("sede");
+    const inizioInput=document.getElementById("inizioServizio");
+    const buonoPasto=document.getElementById("buonoPasto");
+
+    function renderSede(){
+      sedeSelect.value=sedi.sede;
+      inizioInput.value=sedi.inizio[sedi.sede]||"";
+    }
+    sedeSelect.onchange=()=>{ sedi.sede=sedeSelect.value; saveSedi(sedi); renderSede(); };
+    inizioInput.onchange=()=>{ sedi.inizio[sedi.sede]=inizioInput.value||""; saveSedi(sedi); };
 
     oggiLabel.textContent=`${itDateLabel(oggi)} (${oggi})`;
 
@@ -124,6 +165,7 @@
         usciteContainer.appendChild(makeUscitaBlock(u.out,u.in,idx))
       );
       risultato.textContent=rec.uscitaFinale?`Orario di uscita: ${rec.uscitaFinale}`:"";
+      buonoPasto.textContent=rec.uscitaBuono?`🍽️ Buono pasto: resta almeno fino alle ${rec.uscitaBuono}`:"";
     }
 
     function makeUscitaBlock(valOut="",valIn="",index){
@@ -196,6 +238,7 @@
         const label=itDateLabel(k);
         const ingresso=item.ingresso||"—";
         const uscitaFin=item.uscitaFinale||"—";
+        const buonoStr=item.uscitaBuono?` • Buono: <strong>${item.uscitaBuono}</strong>`:"";
         const usciteStr=item.uscite&&item.uscite.length
           ? item.uscite.filter(u=>u.out||u.in).map(u=>`${u.out||"—"}→${u.in||"—"}`).join(", ")
           : "—";
@@ -204,7 +247,7 @@
           <div class="mb-2 sm:mb-0 leading-snug">
             <strong class="text-sm sm:text-base">${label}</strong>
             <span class="text-gray-500 text-xs sm:text-sm"> (${k})</span><br>
-            <span class="text-xs sm:text-sm block">Ingresso: <strong>${ingresso}</strong> • Uscita: <strong>${uscitaFin}</strong></span>
+            <span class="text-xs sm:text-sm block">Ingresso: <strong>${ingresso}</strong> • Uscita: <strong>${uscitaFin}</strong>${buonoStr}</span>
             <span class="text-xs sm:text-sm text-gray-600">Uscite: ${usciteStr}</span>
           </div>
           <div class="flex gap-2">
@@ -240,12 +283,15 @@
     calcolaBtn.onclick=()=>{
       const rec=db[oggi];
       if(!rec.ingresso) return alert("Inserisci l'orario di ingresso.");
-      let minutiTot=toMinutes(rec.ingresso)+ORE_LAVORO*60+MINUTI_LAVORO;
+      const inizio=sedi.inizio[sedi.sede];
+      let partenza=toMinutes(rec.ingresso);
+      if(inizio&&partenza<toMinutes(inizio)) partenza=toMinutes(inizio);
+      let assenze=0;
       rec.uscite.forEach(u=>{
-        if(u.out&&u.in) minutiTot+=toMinutes(u.in)-toMinutes(u.out);
+        if(u.out&&u.in) assenze+=toMinutes(u.in)-toMinutes(u.out);
       });
-      const finale=fromMinutes(minutiTot);
-      rec.uscitaFinale=finale;
+      rec.uscitaFinale=fromMinutes(partenza+ORE_LAVORO*60+MINUTI_LAVORO+assenze);
+      rec.uscitaBuono=fromMinutes(partenza+MINUTI_BUONO+assenze);
       saveAll(db);
       renderOggi();
       renderStorico();
@@ -259,6 +305,7 @@
 		ingressoInput.value = "";
 		usciteContainer.innerHTML = "";
 		risultato.textContent = "";
+		buonoPasto.textContent = "";
 		storicoList.innerHTML = "";
 	  }
 	};
@@ -277,6 +324,7 @@
     };
 
     document.addEventListener("DOMContentLoaded",()=>{
+      renderSede();
       renderOggi();
       renderStorico();
     });
