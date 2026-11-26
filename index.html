@@ -35,7 +35,7 @@
         <input type="time" id="inizioServizio" class="border rounded-xl w-full px-3 py-3 text-base" />
       </div>
       <p class="col-span-2 text-xs text-gray-500 -mt-1">
-        Se entri prima dell'inizio del servizio, il conteggio parte da lì. Lascia vuoto per contare dall'ingresso.
+        Se entri prima dell'inizio del servizio, il conteggio parte da lì. Predefinito: Carucci 8:00, Mastai 7:30. Lascia vuoto per contare dall'ingresso.
       </p>
     </div>
 
@@ -121,8 +121,9 @@
       try{ return JSON.parse(localStorage.getItem(SEDI_KEY)||"null")||{}; }catch(e){ return {}; }
     };
     const saveSedi=v=>{ try{ localStorage.setItem(SEDI_KEY,JSON.stringify(v)); }catch(e){} };
-    let sedi=Object.assign({sede:"carucci", inizio:{carucci:"", mastai:""}}, loadSedi());
-    sedi.inizio=Object.assign({carucci:"", mastai:""}, sedi.inizio);
+    const INIZIO_DEFAULT={carucci:"08:00", mastai:"07:30"};
+    let sedi=Object.assign({sede:"carucci"}, loadSedi());
+    sedi.inizio=Object.assign({}, INIZIO_DEFAULT, sedi.inizio);
 
     const STORAGE_KEY="orariByDate";
     const loadAll=()=>JSON.parse(localStorage.getItem(STORAGE_KEY)||"{}");
