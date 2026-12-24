@@ -92,6 +92,7 @@
     </div>
 
     <div id="usciteSection" class="space-y-4 mb-4 transition-all duration-300">
+      <p class="text-xs text-gray-500">Tra le 12:00 e le 14:00 mezz'ora è pausa pranzo e non va recuperata.</p>
       <div id="usciteContainer" class="space-y-4"></div>
     </div>
 
@@ -204,14 +205,25 @@
     // Giornata di oggi, ricreata se è stata eliminata dallo storico
     const recOggi=()=>db[oggi]||(db[oggi]={ingresso:"", uscite:[], uscitaFinale:""});
 
+    // Minuti di assenza da recuperare. La pausa pranzo è già compresa nelle 7h42m:
+    // delle uscite tra le 12 e le 14 non si contano i primi 30 minuti (una volta al giorno).
+    const PRANZO_INIZIO=12*60, PRANZO_FINE=14*60, PAUSA_PRANZO=30;
+    function minutiDaRecuperare(uscite){
+      let assenze=0, inPranzo=0;
+      uscite.forEach(u=>{
+        if(!u.out||!u.in) return;
+        const da=toMinutes(u.out), a=toMinutes(u.in);
+        assenze+=a-da;
+        inPranzo+=Math.max(0, Math.min(a,PRANZO_FINE)-Math.max(da,PRANZO_INIZIO));
+      });
+      return assenze-Math.min(PAUSA_PRANZO,inPranzo);
+    }
+
     function calcolaPrevista(rec){
       const inizio=sedi.inizio[sedi.sede];
       let partenza=toMinutes(rec.ingresso);
       if(inizio&&partenza<toMinutes(inizio)) partenza=toMinutes(inizio);
-      let assenze=0;
-      rec.uscite.forEach(u=>{
-        if(u.out&&u.in) assenze+=toMinutes(u.in)-toMinutes(u.out);
-      });
+      const assenze=minutiDaRecuperare(rec.uscite);
       rec.uscitaFinale=fromMinutes(partenza+ORE_LAVORO*60+MINUTI_LAVORO+assenze);
       rec.uscitaBuono=fromMinutes(partenza+MINUTI_BUONO+assenze);
     }
