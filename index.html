@@ -137,7 +137,10 @@
       const [y,m] = mese.split("-").map(Number);
       return new Date(y, m-1, 1).toLocaleDateString('it-IT', { month: 'long', year: 'numeric' });
     };
-    const durata = min => `${Math.floor(min/60)}h ${pad2(min%60)}m`;
+    const durata = min => {
+      const m = Math.abs(min);
+      return `${min<0?"−":""}${Math.floor(m/60)}h ${pad2(m%60)}m`;
+    };
 
     // Minuti tra uscita effettiva e uscita prevista (negativi se si esce prima).
     // null se mancano i dati o se l'uscita precede l'ingresso.
@@ -149,11 +152,10 @@
       if(prevista<ingresso) prevista+=24*60; // uscita prevista oltre la mezzanotte
       return effettiva-prevista;
     }
-    const straordinario = rec => Math.max(0, scarto(rec)||0);
-    // Somma dei soli straordinari: le uscite anticipate non vengono sottratte.
+    // Saldo del mese: le uscite anticipate vengono sottratte dallo straordinario accumulato.
     const straordinarioMese = mese => Object.keys(db)
       .filter(k=>k.startsWith(mese+"-"))
-      .reduce((tot,k)=>tot+straordinario(db[k]),0);
+      .reduce((tot,k)=>tot+(scarto(db[k])||0),0);
 
     const SEDI_KEY="impostazioniSede";
     const loadSedi=()=>{
@@ -228,13 +230,13 @@
     function renderStraordinari(){
       const rec=db[oggi]||{};
       const diff=scarto(rec);
-      straordGiorno.textContent=diff===null?"—":durata(Math.max(0,diff));
+      straordGiorno.textContent=diff===null?"—":durata(diff);
       straordMese.textContent=durata(straordinarioMese(oggi.slice(0,7)));
       straordNota.textContent=
         !rec.uscitaEffettiva ? "" :
         !rec.ingresso ? "Inserisci l'orario di ingresso." :
         rec.uscitaEffettiva<rec.ingresso ? "L'uscita è precedente all'ingresso." :
-        diff<0 ? `Uscita anticipata: mancano ${durata(-diff)}.` : "";
+        diff<0 ? `Uscita anticipata: ${durata(-diff)} sottratti dal totale del mese.` : "";
     }
 
     function renderSede(){
@@ -361,7 +363,8 @@
 
         const straordEl=li.querySelector(".straord");
         const mostraStraord=()=>{
-          straordEl.textContent=scarto(item)===null?"—":durata(straordinario(item));
+          const diff=scarto(item);
+          straordEl.textContent=diff===null?"—":durata(diff);
         };
         mostraStraord();
 
