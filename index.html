@@ -152,10 +152,16 @@
       if(prevista<ingresso) prevista+=24*60; // uscita prevista oltre la mezzanotte
       return effettiva-prevista;
     }
-    // Saldo del mese: le uscite anticipate vengono sottratte dallo straordinario accumulato.
+    // Un'uscita anticipata sottrae dallo straordinario al massimo un'ora per giornata.
+    const MAX_SOTTRAZIONE = 60;
+    const saldo = rec => {
+      const diff=scarto(rec);
+      return diff===null ? null : Math.max(-MAX_SOTTRAZIONE, diff);
+    };
+    // Saldo del mese: straordinari meno uscite anticipate.
     const straordinarioMese = mese => Object.keys(db)
       .filter(k=>k.startsWith(mese+"-"))
-      .reduce((tot,k)=>tot+(scarto(db[k])||0),0);
+      .reduce((tot,k)=>tot+(saldo(db[k])||0),0);
 
     const SEDI_KEY="impostazioniSede";
     const loadSedi=()=>{
@@ -230,13 +236,13 @@
     function renderStraordinari(){
       const rec=db[oggi]||{};
       const diff=scarto(rec);
-      straordGiorno.textContent=diff===null?"—":durata(diff);
+      straordGiorno.textContent=diff===null?"—":durata(saldo(rec));
       straordMese.textContent=durata(straordinarioMese(oggi.slice(0,7)));
       straordNota.textContent=
         !rec.uscitaEffettiva ? "" :
         !rec.ingresso ? "Inserisci l'orario di ingresso." :
         rec.uscitaEffettiva<rec.ingresso ? "L'uscita è precedente all'ingresso." :
-        diff<0 ? `Uscita anticipata: ${durata(-diff)} sottratti dal totale del mese.` : "";
+        diff<0 ? `Uscita anticipata di ${durata(-diff)}: ${durata(-saldo(rec))} sottratti dal totale del mese${-diff>MAX_SOTTRAZIONE?" (massimo giornaliero)":""}.` : "";
     }
 
     function renderSede(){
@@ -363,7 +369,7 @@
 
         const straordEl=li.querySelector(".straord");
         const mostraStraord=()=>{
-          const diff=scarto(item);
+          const diff=saldo(item);
           straordEl.textContent=diff===null?"—":durata(diff);
         };
         mostraStraord();
